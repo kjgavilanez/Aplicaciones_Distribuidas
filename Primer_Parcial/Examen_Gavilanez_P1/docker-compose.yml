@@ -1,0 +1,12 @@
+services:
+  server:
+    build: .
+    container_name: ws-server
+    # Permiten escribir desde el servidor con `docker attach`
+    stdin_open: true
+    tty: true
+    # Permite que `docker stop` cierre el contenedor rápido
+    init: true
+    ports:
+      # anfitrión:contenedor -> los clientes de VS Code se conectan por aquí
+      - "8765:8765"
