@@ -1,0 +1,137 @@
+name: observabilidad-pedidos
+
+services:
+  # ---------------------------------------------------------------------------
+  # Almacenamiento y visualizacion de trazas
+  # ---------------------------------------------------------------------------
+  tempo:
+    image: grafana/tempo:2.6.1
+    container_name: tempo
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ./infra/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    ports:
+      - "3200:3200" # API HTTP de Tempo (consultas desde Grafana)
+    restart: unless-stopped
+    networks:
+      - observabilidad
+
+  # ---------------------------------------------------------------------------
+  # Almacenamiento de logs estructurados
+  # ---------------------------------------------------------------------------
+  loki:
+    image: grafana/loki:3.3.2
+    container_name: loki
+    command: ["-config.file=/etc/loki/loki-config.yaml"]
+    volumes:
+      - ./infra/loki-config.yaml:/etc/loki/loki-config.yaml:ro
+      - loki-data:/loki
+    ports:
+      - "3100:3100" # API HTTP de Loki (push y consultas)
+    restart: unless-stopped
+    networks:
+      - observabilidad
+
+  # ---------------------------------------------------------------------------
+  # OpenTelemetry Collector: recibe OTLP y exporta a Tempo
+  # ---------------------------------------------------------------------------
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.120.0
+    container_name: otel-collector
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./infra/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "4317:4317" # OTLP gRPC
+      - "4318:4318" # OTLP HTTP
+    depends_on:
+      - tempo
+    restart: unless-stopped
+    networks:
+      - observabilidad
+
+  # ---------------------------------------------------------------------------
+  # Grafana: visualizacion de trazas y logs
+  # ---------------------------------------------------------------------------
+  grafana:
+    image: grafana/grafana:11.4.0
+    container_name: grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_LOG_LEVEL: warn
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - loki
+      - tempo
+    restart: unless-stopped
+    networks:
+      - observabilidad
+
+  # ---------------------------------------------------------------------------
+  # Microservicio 1: gestion de pedidos (entrypoint de la cascada)
+  # ---------------------------------------------------------------------------
+  servicio-pedidos:
+    build:
+      context: ./servicio-pedidos
+      dockerfile: Dockerfile
+    container_name: servicio-pedidos
+    environment:
+      OTEL_SERVICE_NAME: servicio-pedidos
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_INSECURE: "true"
+      OTEL_TRACES_SAMPLER: parentbased_always_on
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=demo,service.namespace=tienda
+      PAGOS_URL: http://servicio-pagos:8001
+      LOKI_URL: http://loki:3100
+      LATENCY_THRESHOLD_MS: "2000"
+      LOG_LEVEL: INFO
+    ports:
+      - "8000:8000"
+    depends_on:
+      - otel-collector
+      - servicio-pagos
+    restart: unless-stopped
+    networks:
+      - observabilidad
+
+  # ---------------------------------------------------------------------------
+  # Microservicio 2: procesamiento de pagos (llamado por pedidos)
+  # ---------------------------------------------------------------------------
+  servicio-pagos:
+    build:
+      context: ./servicio-pagos
+      dockerfile: Dockerfile
+    container_name: servicio-pagos
+    environment:
+      OTEL_SERVICE_NAME: servicio-pagos
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_INSECURE: "true"
+      OTEL_TRACES_SAMPLER: parentbased_always_on
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=demo,service.namespace=tienda
+      LOKI_URL: http://loki:3100
+      LOG_LEVEL: INFO
+    ports:
+      - "8001:8001"
+    depends_on:
+      - otel-collector
+    restart: unless-stopped
+    networks:
+      - observabilidad
+
+volumes:
+  tempo-data:
+  loki-data:
+  grafana-data:
+
+networks:
+  observabilidad:
+    driver: bridge

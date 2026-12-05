@@ -1,0 +1,64 @@
+# Aprovisionamiento automatico de datasources de Grafana.
+# Tempo y Loki quedan enlazados por TraceID en ambas direcciones:
+#   Tempo  -> Loki : desde un span, "Logs for this span".
+#   Loki   -> Tempo: campo derivado TraceID en cada linea JSON.
+apiVersion: 1
+
+deleteDatasources:
+  - name: Tempo
+    orgId: 1
+  - name: Loki
+    orgId: 1
+
+datasources:
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    isDefault: true
+    editable: true
+    jsonData:
+      httpMethod: GET
+      # Enlace desde una traza hacia los logs correlacionados en Loki.
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: "-10m"
+        spanEndTimeShift: "10m"
+        filterByTraceID: true
+        filterBySpanID: false
+        customQuery: false
+        tags:
+          - key: "service.name"
+            value: "service"
+      # Enlace desde una traza hacia el grafo de servicios (no requiere
+      # Prometheus para el modo demo, se deja deshabilitado).
+      nodeGraph:
+        enabled: true
+      search:
+        hide: false
+      lokiSearch:
+        datasourceUid: loki
+      traceQuery:
+        timeShiftEnabled: true
+        spanStartTimeShift: "-10m"
+        spanEndTimeShift: "10m"
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    isDefault: false
+    editable: true
+    jsonData:
+      maxLines: 1000
+      timeout: 60
+      # Campo derivado: extrae el trace_id del JSON y lo convierte en un
+      # enlace directo a la traza correspondiente en Tempo.
+      derivedFields:
+        - name: TraceID
+          matcherRegex: '"trace_id":"([a-f0-9]{16,32})"'
+          url: "$${__value.raw}"
+          urlDisplayLabel: "Ver traza en Tempo"
+          datasourceUid: tempo
