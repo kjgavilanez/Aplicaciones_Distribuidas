@@ -1,0 +1,26 @@
+# Entornos
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# IDE / SO
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Volúmenes locales / datos de observabilidad
+data/
+*.log
+
+# Capturas pesadas (mantener la carpeta, no el contenido)
+docs/capturas/*.mp4
+
+# Artefactos del entorno de desarrollo (no forman parte del proyecto)
+.github/modernize/

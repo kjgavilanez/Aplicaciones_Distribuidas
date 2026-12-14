@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="NovaPay - Demo de arquitectura limpia, transferencias ACID y observabilidad." />
+  <title>NovaPay · Fintech Demo</title>
+  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>💸</text></svg>" />
+</head>
+<body>
+  <div class="bg-glow bg-glow-a" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-b" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="NovaPay inicio">
+      <span class="brand-mark">N</span>
+      <span class="brand-text">NovaPay <small>Fintech Demo</small></span>
+    </a>
+    <div class="topbar-right">
+      <span id="kc-status" class="pill pill-muted">
+        <span class="dot"></span> Keycloak: sin sesión
+      </span>
+      <span id="clock" class="clock">--:--:--</span>
+    </div>
+  </header>
+
+  <main class="layout">
+
+    <!-- ============================ LOGIN ============================ -->
+    <section id="view-login" class="auth-grid">
+      <div class="hero">
+        <span class="tag">Clean Architecture · ACID · Observabilidad</span>
+        <h1>Transferencias seguras,<br /><span class="gradient-text">en tiempo real.</span></h1>
+        <p class="hero-copy">
+          Demo end-to-end de una billetera digital: FastAPI por capas, PostgreSQL
+          transaccional, identidad con Keycloak y los tres pilares de
+          observabilidad en Grafana.
+        </p>
+
+        <div class="quick-credentials">
+          <p class="quick-title">Credenciales de prueba · clic para autocompletar</p>
+          <div class="credential-grid">
+            <button type="button" class="credential" data-user="usuario1" data-pass="Password123!">
+              <span class="avatar avatar-a">AT</span>
+              <span class="credential-text">
+                <strong>usuario1</strong>
+                <small>Ana Torres · $1,000.00</small>
+              </span>
+            </button>
+            <button type="button" class="credential" data-user="usuario2" data-pass="Password123!">
+              <span class="avatar avatar-b">LV</span>
+              <span class="credential-text">
+                <strong>usuario2</strong>
+                <small>Luis Vega · $750.00</small>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <ul class="feature-list">
+          <li><span>🔐</span> JWT validado con JWKS de Keycloak</li>
+          <li><span>🧱</span> Dominio aislado de FastAPI y PostgreSQL</li>
+          <li><span>📡</span> Logs, métricas y trazas correlacionados</li>
+        </ul>
+      </div>
+
+      <form id="login-form" class="card login-card" autocomplete="on" novalidate>
+        <div class="login-icon">🔐</div>
+        <h2>Iniciar sesión</h2>
+        <p class="muted">Autenticación directa contra el realm <code>fintech</code>.</p>
+
+        <label class="field">
+          <span>Usuario</span>
+          <input id="username" name="username" type="text" placeholder="usuario1" autocomplete="username" required />
+        </label>
+
+        <label class="field">
+          <span>Contraseña</span>
+          <span class="password-wrap">
+            <input id="password" name="password" type="password" placeholder="Password123!" autocomplete="current-password" required />
+            <button type="button" id="toggle-password" class="eye" aria-label="Mostrar u ocultar contraseña">Ver</button>
+          </span>
+        </label>
+
+        <button id="login-btn" class="btn btn-primary btn-block" type="submit">
+          <span class="btn-label">Entrar a mi cuenta</span>
+          <span class="spinner hidden"></span>
+        </button>
+
+        <div id="login-error" class="alert alert-error hidden" role="alert"></div>
+
+        <p class="hint">
+          Keycloak direct grant · password <code>Password123!</code>
+        </p>
+      </form>
+    </section>
+
+    <!-- ========================== DASHBOARD ========================== -->
+    <section id="view-dashboard" class="hidden">
+      <div class="welcome-row">
+        <div>
+          <p class="eyebrow">Panel de control</p>
+          <h1>Hola, <span id="dash-name" class="gradient-text">—</span></h1>
+          <p class="muted small">Sesión autenticada con Keycloak · <span id="dash-username">—</span></p>
+        </div>
+        <div class="welcome-actions">
+          <button id="btn-refresh" class="btn btn-ghost" type="button" title="Consultar saldo e historial">↻ Actualizar</button>
+          <button id="btn-no-token" class="btn btn-warning" type="button">Probar sin token (401)</button>
+          <button id="btn-logout" class="btn btn-danger-soft" type="button">Cerrar sesión</button>
+        </div>
+      </div>
+
+      <div class="cards-grid">
+        <article class="card balance-card">
+          <div class="balance-head">
+            <span>Saldo disponible</span>
+            <span class="pill pill-success"><span class="dot"></span> En línea</span>
+          </div>
+          <div id="dash-saldo" class="balance-amount">$0.00</div>
+          <div class="balance-meta">
+            <div>
+              <small>Número de cuenta</small>
+              <strong id="dash-cuenta">—</strong>
+            </div>
+            <div>
+              <small>Moneda</small>
+              <strong id="dash-moneda">USD</strong>
+            </div>
+          </div>
+        </article>
+
+        <article class="card info-card">
+          <span class="info-icon">⚡</span>
+          <h3>Comisiones inteligentes</h3>
+          <p class="muted small">
+            Interna: <strong>0%</strong>. Interbancaria: <strong>1.5% + $0.50</strong>.
+            El cálculo vive en una estrategia extensible, no en el servicio.
+          </p>
+          <span class="chip">Patrón Strategy · OCP</span>
+        </article>
+
+        <article class="card info-card">
+          <span class="info-icon">🛡️</span>
+          <h3>Seguridad por token</h3>
+          <p class="muted small">
+            Cada request lleva un JWT. Sin token, la API responde
+            <code>401 Unauthorized</code> y el evento queda en Loki.
+          </p>
+          <span class="chip">Keycloak · OIDC</span>
+        </article>
+      </div>
+
+      <div class="dashboard-grid">
+        <section class="card transfer-card">
+          <div class="card-head">
+            <div>
+              <h2>Nueva transferencia</h2>
+              <p class="muted small">Transacción atómica con bloqueo pesimista.</p>
+            </div>
+            <span class="pill pill-muted">ACID</span>
+          </div>
+
+          <form id="transfer-form" novalidate>
+            <div class="form-row">
+              <label class="field">
+                <span>Tipo de transferencia</span>
+                <select id="tipo-transferencia">
+                  <option value="INTERNA">Interna · sin comisión</option>
+                  <option value="INTERBANCARIA">Interbancaria · 1.5% + $0.50</option>
+                </select>
+              </label>
+
+              <label class="field">
+                <span>Cuenta destino</span>
+                <input id="cuenta-destino" type="text" value="ESPE-0002" maxlength="24" placeholder="ESPE-0002" required />
+              </label>
+            </div>
+
+            <div class="form-row">
+              <label class="field">
+                <span>Monto (USD)</span>
+                <input id="monto" type="number" min="0.01" step="0.01" placeholder="125.50" required />
+              </label>
+
+              <label class="field">
+                <span>Descripción</span>
+                <input id="descripcion" type="text" maxlength="140" placeholder="Pago de almuerzo" />
+              </label>
+            </div>
+
+            <div class="commission-box">
+              <div><span>Monto</span><strong id="preview-monto">$0.00</strong></div>
+              <div><span>Comisión</span><strong id="preview-comision">$0.00</strong></div>
+              <div class="commission-total"><span>Total a debitar</span><strong id="preview-total">$0.00</strong></div>
+            </div>
+
+            <label class="switch-field" for="simular-fallo">
+              <span class="switch">
+                <input id="simular-fallo" type="checkbox" />
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+              </span>
+              <span class="switch-text">
+                <strong>Simular fallo en cuenta destino</strong>
+                <small>Debita el origen y falla antes de acreditar. Demuestra el ROLLBACK de PostgreSQL.</small>
+              </span>
+            </label>
+
+            <button id="transfer-btn" class="btn btn-primary btn-block" type="submit">
+              <span class="btn-label">Transferir ahora</span>
+              <span class="spinner hidden"></span>
+            </button>
+            <div id="transfer-error" class="alert alert-error hidden" role="alert"></div>
+          </form>
+        </section>
+
+        <section class="card console-card">
+          <div class="card-head">
+            <div>
+              <h2>Consola de API</h2>
+              <p class="muted small">Última respuesta HTTP cruda.</p>
+            </div>
+            <button id="btn-clear-console" class="btn btn-tiny btn-ghost" type="button">Limpiar</button>
+          </div>
+          <div class="console-meta">
+            <span id="console-status" class="status-chip status-idle">sin peticiones</span>
+            <span id="console-url" class="console-url">—</span>
+          </div>
+          <pre id="console-json" class="console-json">{
+  "tip": "Ejecuta una transferencia o el botón 401 para ver la respuesta."
+}</pre>
+          <div class="console-tips">
+            <span>⚡ <code>POST /api/v1/transferencias</code></span>
+            <span>🔒 <code>GET /api/v1/cuentas/mi-cuenta</code></span>
+          </div>
+        </section>
+      </div>
+
+      <section class="card history-card">
+        <div class="card-head">
+          <div>
+            <h2>Historial de movimientos</h2>
+            <p class="muted small">Últimos 25 movimientos de la cuenta autenticada.</p>
+          </div>
+          <span id="mov-count" class="pill pill-muted">0 movimientos</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Tipo</th>
+                <th>Descripción</th>
+                <th>Referencia</th>
+                <th class="right">Monto</th>
+                <th class="right">Saldo</th>
+              </tr>
+            </thead>
+            <tbody id="movimientos-body">
+              <tr><td colspan="6" class="empty">Inicia sesión para ver tus movimientos.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <footer class="footer">
+    <span>NovaPay · Proyecto Final de Aplicaciones Distribuidas</span>
+    <span>FastAPI · PostgreSQL · Keycloak · Grafana</span>
+  </footer>
+
+  <script src="js/app.js" defer></script>
+</body>
+</html>

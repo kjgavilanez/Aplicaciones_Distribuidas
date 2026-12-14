@@ -1,0 +1,198 @@
+# =============================================================================
+# NovaPay - Stack completo para la demo (15 minutos)
+#
+#   Frontend (Nginx :3000) -> Backend (FastAPI :8000) -> PostgreSQL :5432
+#                                   |-> Keycloak :8080 (JWT)
+#                                   |-> OTel Collector :4318 -> Tempo :3200
+#                                   |-> Loki :3100
+#                                   `-> /metrics <- Prometheus :9090 <- Grafana :3001
+# =============================================================================
+
+name: novapay
+
+services:
+  # ---------------------------------------------------------------------------
+  # Base de datos relacional con volumen persistente (Durabilidad - ACID)
+  # ---------------------------------------------------------------------------
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fintech}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fintech}
+      POSTGRES_DB: ${POSTGRES_DB:-fintech}
+      TZ: America/Guayaquil
+      PGTZ: America/Guayaquil
+    ports:
+      # Host 5433 para no chocar con un PostgreSQL local instalado en 5432.
+      # Los servicios de Docker siguen usando db:5432 internamente.
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fintech} -d ${POSTGRES_DB:-fintech}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Backend FastAPI (Clean Architecture Modular)
+  # ---------------------------------------------------------------------------
+  backend:
+    build:
+      context: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-fintech}:${POSTGRES_PASSWORD:-fintech}@db:5432/${POSTGRES_DB:-fintech}
+      KEYCLOAK_ISSUER: http://localhost:8080/realms/fintech
+      KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/fintech/protocol/openid-connect/certs
+      KEYCLOAK_AUDIENCE: fintech-api
+      OTEL_ENABLED: "true"
+      OTEL_EXPORTER_ENDPOINT: http://otel-collector:4318/v1/traces
+      OTEL_SERVICE_NAME: fintech-backend
+      LOKI_ENABLED: "true"
+      LOKI_URL: http://loki:3100/loki/api/v1/push
+      ENVIRONMENT: demo
+      LOG_LEVEL: INFO
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      loki:
+        condition: service_started
+      otel-collector:
+        condition: service_started
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Frontend estático servido por Nginx (proxy /api -> backend)
+  # ---------------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Servidor de identidad Keycloak con importación automática del realm
+  # ---------------------------------------------------------------------------
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    command: ["start-dev", "--import-realm", "--http-port=8080"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME_STRICT: "false"
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+      KC_LOG_LEVEL: warn
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Observabilidad: Collector OTLP -> Tempo
+  # ---------------------------------------------------------------------------
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.104.0
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./observability/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+    depends_on:
+      tempo:
+        condition: service_started
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Grafana Tempo (trazas)
+  # ---------------------------------------------------------------------------
+  tempo:
+    image: grafana/tempo:2.4.1
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - ./observability/tempo/tempo.yaml:/etc/tempo.yaml:ro
+      - tempo_data:/var/tempo
+    ports:
+      - "3200:3200"
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Grafana Loki (logs)
+  # ---------------------------------------------------------------------------
+  loki:
+    image: grafana/loki:3.0.0
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    volumes:
+      - ./observability/loki/loki-config.yaml:/etc/loki/local-config.yaml:ro
+      - loki_data:/loki
+    ports:
+      - "3100:3100"
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Prometheus (métricas)
+  # ---------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Grafana (visualización y correlación de los 3 pilares)
+  # ---------------------------------------------------------------------------
+  grafana:
+    image: grafana/grafana:11.1.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/fintech.json
+      GF_LOG_LEVEL: warn
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./observability/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./observability/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3001:3000"
+    depends_on:
+      prometheus:
+        condition: service_started
+      loki:
+        condition: service_started
+      tempo:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+    name: novapay_postgres_data
+  tempo_data:
+    name: novapay_tempo_data
+  loki_data:
+    name: novapay_loki_data
+  prometheus_data:
+    name: novapay_prometheus_data
+  grafana_data:
+    name: novapay_grafana_data
