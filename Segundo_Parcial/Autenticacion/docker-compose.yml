@@ -1,0 +1,68 @@
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.7
+    container_name: keycloak-autenticacion
+    command:
+      - start-dev
+      - --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HTTP_ENABLED: "true"
+      KC_LOG_LEVEL: INFO
+    ports:
+      - "${KEYCLOAK_PORT:-8080}:8080"
+    volumes:
+      - ./keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
+    networks:
+      - red-autenticacion
+
+  api:
+    build:
+      context: ./api
+    container_name: api-autenticacion
+    environment:
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_REALM: demo-realm
+      KEYCLOAK_CLIENT_ID: api-cli
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      - keycloak
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/publico')"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - red-autenticacion
+
+  cli:
+    build:
+      context: ./cli
+    container_name: cli-autenticacion
+    environment:
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_REALM: demo-realm
+      KEYCLOAK_CLIENT_ID: api-cli
+      API_URL: http://api:8000
+    profiles:
+      - cli
+    stdin_open: true
+    tty: true
+    depends_on:
+      api:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    networks:
+      - red-autenticacion
+
+networks:
+  red-autenticacion:
+    driver: bridge
