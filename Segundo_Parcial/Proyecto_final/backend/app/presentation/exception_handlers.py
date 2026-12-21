@@ -22,6 +22,7 @@ from app.infrastructure.telemetry import registrar_excepcion_en_span, trace_id_a
 logger = logging.getLogger("fintech.exceptions")
 
 
+# [OBSERVABILIDAD - CORRELACIÓN] Todo error devuelve el trace_id del span actual.
 def _cuerpo(codigo: str, mensaje: str, detalle=None) -> dict:
     trace_id, _ = trace_id_actual()
     cuerpo = {"error": codigo, "mensaje": mensaje, "trace_id": trace_id}
@@ -31,6 +32,7 @@ def _cuerpo(codigo: str, mensaje: str, detalle=None) -> dict:
 
 
 def registrar_manejadores(app: FastAPI) -> None:
+    # [SOLID - S] Un único lugar traduce excepción de dominio -> HTTP.
     @app.exception_handler(ErrorDominio)
     async def manejar_error_dominio(request: Request, exc: ErrorDominio) -> JSONResponse:
         registrar_excepcion_en_span(exc)
@@ -48,6 +50,7 @@ def registrar_manejadores(app: FastAPI) -> None:
                 exc.mensaje,
                 extra={"path": request.url.path, "status_code": exc.status_code},
             )
+        # [AUTENTICACIÓN] Un 401 se devuelve con el reto estándar WWW-Authenticate.
         headers = {"WWW-Authenticate": "Bearer"} if exc.status_code == 401 else None
         return JSONResponse(status_code=exc.status_code, content=jsonable_encoder(cuerpo), headers=headers)
 
@@ -89,6 +92,7 @@ def registrar_manejadores(app: FastAPI) -> None:
             headers=getattr(exc, "headers", None),
         )
 
+    # [OBSERVABILIDAD - LOGS] Error no controlado con traceback y trace_id.
     @app.exception_handler(Exception)
     async def manejar_inesperado(request: Request, exc: Exception) -> JSONResponse:
         registrar_excepcion_en_span(exc)

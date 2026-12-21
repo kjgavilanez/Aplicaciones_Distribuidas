@@ -52,6 +52,7 @@ class PerfilResponse(BaseModel):
     cuenta: CuentaResponse
 
 
+# [ACID - C] Validación de formato: gt=0 y 2 decimales antes de tocar la BD.
 class TransferenciaRequest(BaseModel):
     cuenta_destino: str = Field(min_length=6, max_length=24, examples=["ESPE-0002"])
     monto: Decimal = Field(gt=0, max_digits=14, decimal_places=2, examples=["125.50"])
@@ -90,6 +91,7 @@ class ComprobanteResponse(BaseModel):
     total_haber: Decimal | None = None
 
 
+# [OBSERVABILIDAD - CORRELACIÓN] El contrato de error incluye trace_id.
 class ErrorResponse(BaseModel):
     error: str
     mensaje: str

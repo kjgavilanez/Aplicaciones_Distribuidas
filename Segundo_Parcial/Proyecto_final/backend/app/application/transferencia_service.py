@@ -32,7 +32,9 @@ from app.domain.strategies import EstrategiaTransferencia
 logger = logging.getLogger("fintech.transferencias")
 
 
+# [SOLID - S] Única responsabilidad: orquestar el caso de uso de transferencia.
 class TransferenciaService:
+    # [SOLID - D] Recibe abstracciones; no importa SQLAlchemy, Keycloak ni FastAPI.
     def __init__(
         self,
         lectura_cuentas: ILecturaCuenta,
@@ -56,6 +58,7 @@ class TransferenciaService:
         monto = cuantizar(comando.monto)
         self._validador.validar_solicitud(origen, destino, monto)
 
+        # [SOLID - O] Estrategia inyectada: aquí no hay ningún `if tipo == ...`.
         comision = self._estrategia.calcular_comision(monto)
         total_debitado = cuantizar(monto + comision)
 
@@ -63,23 +66,22 @@ class TransferenciaService:
         referencia = str(uuid.uuid4())
 
         # 3) Bloque ACID. El repositorio ejecuta:
-        #    with SessionLocal() as session:
-        #        with session.begin():   # BEGIN ... COMMIT / ROLLBACK
-        #            ...
+    
         # Cualquier excepción dentro del bloque revierte TODAS las escrituras.
+        # [ACID - A] Inicio de la transacción: todo lo que sigue es atómico.
         with self._escritura.transaccion():
-            # SELECT ... FOR UPDATE ORDER BY id => evita deadlocks y carreras.
+            # [ACID - I] SELECT ... FOR UPDATE ORDER BY id: aislamiento y anti-deadlock.
             bloqueadas = self._escritura.bloquear_cuentas([origen.id, destino.id])
             origen_bloqueado = bloqueadas[origen.id]
             destino_bloqueado = bloqueadas[destino.id]
 
-            # El saldo se revalida con la fila bloqueada, no con la lectura previa.
+            # [ACID - C] El saldo se revalida con la fila bloqueada, no con la lectura previa.
             self._validador.validar_saldo(origen_bloqueado, total_debitado)
 
             saldo_origen_final = cuantizar(origen_bloqueado.saldo - total_debitado)
             saldo_destino_final = cuantizar(destino_bloqueado.saldo + monto)
 
-            # Débito al origen + movimiento contable.
+            # [ACID - A] Débito al origen dentro de la transacción (aún sin COMMIT).
             self._escritura.actualizar_saldo(origen_bloqueado.id, saldo_origen_final)
             self._escritura.registrar_movimiento(
                 MovimientoNuevo(
@@ -92,7 +94,8 @@ class TransferenciaService:
                 )
             )
 
-            # Punto de fallo inducido para la demo de Atomicidad.
+            # [ACID - A] Punto de fallo inducido: al lanzar aquí, PostgreSQL
+            # revierte el débito y los movimientos ya escritos (ROLLBACK).
             if comando.simular_fallo_destino:
                 logger.warning(
                     "Simulando fallo en cuenta destino. folio=%s origen=%s destino=%s total=%s",
@@ -119,6 +122,8 @@ class TransferenciaService:
                 )
             )
 
+            # [SOLID - L] Liskov: no importa si _comprobante es Digital o
+            # Contable; ambos cumplen el contrato `emitir()` de la clase base.
             comprobante = self._comprobante.emitir(
                 DatosComprobante(
                     folio=folio,
@@ -139,6 +144,7 @@ class TransferenciaService:
                 )
             )
 
+        # [OBSERVABILIDAD - LOGS] Evento de negocio; el formatter agrega trace_id.
         logger.info(
             "Transferencia completada folio=%s origen=%s destino=%s monto=%s comision=%s",
             folio,

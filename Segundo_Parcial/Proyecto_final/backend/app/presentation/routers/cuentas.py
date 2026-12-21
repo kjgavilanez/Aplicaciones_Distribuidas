@@ -23,7 +23,9 @@ router = APIRouter(prefix="/api/v1/cuentas", tags=["Cuentas"])
     responses={401: {"description": "No autenticado"}, 404: {"description": "Cuenta no encontrada"}},
 )
 def mi_cuenta(
+    # [AUTENTICACIÓN] Saldo/historial solo del usuario dueño del token.
     usuario: UsuarioAutenticado = Depends(get_current_user),
+    # [SOLID - I] ConsultaService solo expone operaciones de lectura.
     consulta: ConsultaService = Depends(get_consulta_service),
 ) -> CuentaResponse:
     return CuentaResponse.model_validate(consulta.obtener_cuenta(usuario.username))
@@ -36,7 +38,9 @@ def mi_cuenta(
 )
 def mis_movimientos(
     limite: int = Query(default=20, ge=1, le=100),
+    # [AUTENTICACIÓN] Saldo/historial solo del usuario dueño del token.
     usuario: UsuarioAutenticado = Depends(get_current_user),
+    # [SOLID - I] ConsultaService solo expone operaciones de lectura.
     consulta: ConsultaService = Depends(get_consulta_service),
 ) -> list[MovimientoResponse]:
     movimientos = consulta.listar_movimientos(usuario.username, limite)

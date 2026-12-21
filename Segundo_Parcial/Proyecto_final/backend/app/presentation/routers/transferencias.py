@@ -36,7 +36,9 @@ TIPOS_RESPUESTA = {
 )
 def transferir(
     payload: TransferenciaRequest,
+    # [AUTENTICACIÓN] El router exige un usuario válido antes de ejecutar.
     usuario: UsuarioAutenticado = Depends(get_current_user),
+    # [SOLID - D] Pide el servicio por inyección; no instancia nada aquí.
     servicio: TransferenciaService = Depends(get_transferencia_service),
 ) -> ComprobanteResponse:
     comando = ComandoTransferencia(
@@ -47,7 +49,7 @@ def transferir(
         simular_fallo_destino=payload.simular_fallo_destino,
     )
 
-    # Span de negocio: visible en Tempo junto a los spans de FastAPI y SQL.
+    # [TELEMETRÍA] Span de negocio: visible en Tempo junto a los spans HTTP/SQL.
     with tracer.start_as_current_span("transferencia.ejecutar") as span:
         span.set_attribute("enduser.id", usuario.username)
         span.set_attribute("transferencia.cuenta_destino", payload.cuenta_destino)
@@ -56,6 +58,7 @@ def transferir(
         try:
             comprobante = servicio.transferir(comando)
         except Exception as exc:
+            # [TELEMETRÍA] La excepción queda registrada en el span (estado ERROR).
             span.record_exception(exc)
             span.set_status(Status(StatusCode.ERROR, str(exc)))
             raise

@@ -1,11 +1,5 @@
 # =============================================================================
-# NovaPay - Stack completo para la demo (15 minutos)
-#
-#   Frontend (Nginx :3000) -> Backend (FastAPI :8000) -> PostgreSQL :5432
-#                                   |-> Keycloak :8080 (JWT)
-#                                   |-> OTel Collector :4318 -> Tempo :3200
-#                                   |-> Loki :3100
-#                                   `-> /metrics <- Prometheus :9090 <- Grafana :3001
+# NovaPay 
 # =============================================================================
 
 name: novapay
@@ -43,13 +37,17 @@ services:
     build:
       context: ./backend
     environment:
+      # [ACID - D] Conexión a PostgreSQL: los datos viven en el volumen nombrado.
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-fintech}:${POSTGRES_PASSWORD:-fintech}@db:5432/${POSTGRES_DB:-fintech}
+      # [AUTENTICACIÓN] Emisor, JWKS y audiencia que el backend exige al JWT.
       KEYCLOAK_ISSUER: http://localhost:8080/realms/fintech
       KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/fintech/protocol/openid-connect/certs
       KEYCLOAK_AUDIENCE: fintech-api
+      # [TELEMETRÍA] Exportación de trazas por OTLP al Collector.
       OTEL_ENABLED: "true"
       OTEL_EXPORTER_ENDPOINT: http://otel-collector:4318/v1/traces
       OTEL_SERVICE_NAME: fintech-backend
+      # [OBSERVABILIDAD - LOGS] Shipper de logs JSON hacia Loki.
       LOKI_ENABLED: "true"
       LOKI_URL: http://loki:3100/loki/api/v1/push
       ENVIRONMENT: demo
@@ -80,7 +78,7 @@ services:
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------
-  # Servidor de identidad Keycloak con importación automática del realm
+  # [AUTENTICACIÓN] Keycloak: importa el realm y emite los JWT de la demo.
   # ---------------------------------------------------------------------------
   keycloak:
     image: quay.io/keycloak/keycloak:26.0
@@ -100,7 +98,7 @@ services:
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------
-  # Observabilidad: Collector OTLP -> Tempo
+  # [TELEMETRÍA] Collector OTLP -> Tempo
   # ---------------------------------------------------------------------------
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.104.0
@@ -116,7 +114,7 @@ services:
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------
-  # Grafana Tempo (trazas)
+  # [OBSERVABILIDAD - TRAZAS] Grafana Tempo
   # ---------------------------------------------------------------------------
   tempo:
     image: grafana/tempo:2.4.1
@@ -129,7 +127,7 @@ services:
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------
-  # Grafana Loki (logs)
+  # [OBSERVABILIDAD - LOGS] Grafana Loki
   # ---------------------------------------------------------------------------
   loki:
     image: grafana/loki:3.0.0
@@ -142,7 +140,7 @@ services:
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------
-  # Prometheus (métricas)
+  # [OBSERVABILIDAD - MÉTRICAS] Prometheus scrapea /metrics del backend.
   # ---------------------------------------------------------------------------
   prometheus:
     image: prom/prometheus:v2.53.0
@@ -158,7 +156,7 @@ services:
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------
-  # Grafana (visualización y correlación de los 3 pilares)
+  # [OBSERVABILIDAD] Grafana: visualiza y correlaciona los 3 pilares.
   # ---------------------------------------------------------------------------
   grafana:
     image: grafana/grafana:11.1.0
@@ -186,6 +184,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  # [ACID - D] Volumen nombrado: los datos sobreviven a reinicios y recreaciones.
   postgres_data:
     name: novapay_postgres_data
   tempo_data:

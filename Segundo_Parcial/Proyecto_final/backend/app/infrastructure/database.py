@@ -18,6 +18,7 @@ logger = logging.getLogger("fintech.database")
 
 settings = get_settings()
 
+# [SOLID - D] El motor concreto (PostgreSQL) es un detalle de infraestructura.
 engine = create_engine(
     settings.database_url,
     pool_pre_ping=True,
@@ -27,6 +28,7 @@ engine = create_engine(
     future=True,
 )
 
+# [ACID - A] Sesiones sin autocommit: la transacción se abre explícitamente.
 SessionLocal = sessionmaker(
     bind=engine,
     autoflush=False,
@@ -45,6 +47,7 @@ def get_session_factory() -> sessionmaker:
     return SessionLocal
 
 
+# [ACID - D] El esquema y los datos viven en el volumen persistente de Docker.
 def inicializar_base_de_datos(max_intentos: int = 20, espera_segundos: float = 2.0) -> None:
     """Crea el esquema y siembra datos de demo de forma idempotente."""
     # Import tardío: los modelos registran sus tablas en Base.metadata y a su

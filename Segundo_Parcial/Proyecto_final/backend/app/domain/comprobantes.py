@@ -23,11 +23,13 @@ ASIENTO_INGRESOS: Final[str] = "4101 - Ingresos por comisiones"
 ASIENTO_OBLIGACIONES: Final[str] = "2101 - Obligaciones con el público"
 
 
+# [SOLID - L] Contrato base que ambas implementaciones deben respetar.
 class ComprobanteTransaccion(ABC):
     """Contrato de emisión de comprobantes (intercambiable en tiempo de ejecución)."""
 
     formato: FormatoComprobante
 
+    # [SOLID - L] Template method: mismo contrato para digital y contable.
     def emitir(self, datos: DatosComprobante) -> dict[str, Any]:
         """Template method: arma el núcleo común y delega la composición."""
         base: dict[str, Any] = {
@@ -61,6 +63,7 @@ class ComprobanteTransaccion(ABC):
         """Agrega los campos propios del formato sin romper el contrato."""
 
 
+# [SOLID - L] Sustituible por la base sin romper TransferenciaService.
 class ComprobanteDigital(ComprobanteTransaccion):
     """Comprobante orientado al cliente final."""
 
@@ -79,6 +82,7 @@ class ComprobanteDigital(ComprobanteTransaccion):
         return base
 
 
+# [SOLID - L] Misma entrada/salida que la base: intercambiable en runtime.
 class ComprobanteContable(ComprobanteTransaccion):
     """Comprobante con asientos contables de partida doble."""
 

@@ -22,6 +22,8 @@ from app.domain.exceptions import TokenInvalidoError
 logger = logging.getLogger("fintech.auth")
 
 
+# [SOLID - D] Implementa IValidadorToken: el backend no depende de Keycloak.
+# [AUTENTICACIÓN] Verifica tokens de Keycloak; podría validar otro IdP sin cambiar la app.
 class KeycloakTokenValidator:
     def __init__(self, settings: Settings) -> None:
         self._issuer = settings.keycloak_issuer.rstrip("/")
@@ -30,6 +32,7 @@ class KeycloakTokenValidator:
         self._lock = threading.Lock()
         self._jwks_client: PyJWKClient | None = None
 
+    # [AUTENTICACIÓN] JWKS cacheado: evita llamar a Keycloak en cada request.
     def _obtener_cliente(self, renovar: bool = False) -> PyJWKClient:
         with self._lock:
             if self._jwks_client is None or renovar:
@@ -41,6 +44,7 @@ class KeycloakTokenValidator:
                 )
             return self._jwks_client
 
+    # [AUTENTICACIÓN] Punto de entrada: token -> usuario validado o TokenInvalidoError.
     def validar(self, token: str) -> UsuarioAutenticado:
         if not token or not token.strip():
             raise TokenInvalidoError("No se recibió un Bearer token.")
@@ -63,12 +67,14 @@ class KeycloakTokenValidator:
         )
 
     def _decodificar(self, token: str) -> dict:
-        # Reintento único: si Keycloak rotó claves o arrancó después, se
-        # refresca el JWKS y se valida otra vez.
+        # Autenticación: se valida localmente firma RS256, issuer, audience y
+        # expiración con la clave pública del JWKS (sin llamar a Keycloak por
+        # cada request). Reintento único si Keycloak rotó claves o arrancó tarde.
         for intento in (1, 2):
             try:
                 cliente = self._obtener_cliente(renovar=intento == 2)
                 signing_key = cliente.get_signing_key_from_jwt(token)
+                # [AUTENTICACIÓN] Verificación real: firma RS256, issuer, audience y expiración.
                 return jwt.decode(
                     token,
                     signing_key.key,

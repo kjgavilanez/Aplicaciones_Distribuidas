@@ -18,6 +18,7 @@ from decimal import Decimal
 from app.domain.entities import TipoTransferencia, cuantizar
 
 
+# [SOLID - O] Contrato cerrado a modificación y abierto a nuevas estrategias.
 class EstrategiaTransferencia(ABC):
     """Contrato común para el cálculo del costo de una transferencia."""
 
@@ -33,6 +34,7 @@ class EstrategiaTransferencia(ABC):
         return cuantizar(Decimal(monto) + self.calcular_comision(monto))
 
 
+# [SOLID - O] Nueva variante = nueva subclase; el servicio no se modifica.
 class TransferenciaInterna(EstrategiaTransferencia):
     """Transferencia entre cuentas del mismo banco: sin costo."""
 
@@ -43,6 +45,7 @@ class TransferenciaInterna(EstrategiaTransferencia):
         return Decimal("0.00")
 
 
+# [SOLID - O] Otra implementación del mismo contrato, sin tocar el servicio.
 class TransferenciaInterbancaria(EstrategiaTransferencia):
     """Transferencia a otro banco: 1.5% + USD 0.50 fijos."""
 
@@ -56,14 +59,14 @@ class TransferenciaInterbancaria(EstrategiaTransferencia):
         return cuantizar(comision)
 
 
-# Catálogo de estrategias disponibles. Es el único punto que se toca al
-# registrar una nueva estrategia; el servicio permanece intacto.
+# [SOLID - O] Único punto que se toca al registrar una estrategia nueva.
 CATALOGO_ESTRATEGIAS: dict[TipoTransferencia, type[EstrategiaTransferencia]] = {
     TipoTransferencia.INTERNA: TransferenciaInterna,
     TipoTransferencia.INTERBANCARIA: TransferenciaInterbancaria,
 }
 
 
+# [SOLID - D] Devuelve la abstracción `EstrategiaTransferencia`, no la clase concreta.
 def obtener_estrategia(tipo: TipoTransferencia) -> EstrategiaTransferencia:
     from app.domain.exceptions import EstrategiaNoSoportadaError
 

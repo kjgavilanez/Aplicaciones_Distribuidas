@@ -33,6 +33,7 @@ _CAMPOS_EXTRA = (
 )
 
 
+# [OBSERVABILIDAD - LOGS] Formato JSON estructurado para stdout y Loki.
 class JsonFormatter(logging.Formatter):
     def __init__(self, service: str, environment: str) -> None:
         super().__init__()
@@ -48,6 +49,7 @@ class JsonFormatter(logging.Formatter):
             "environment": self.environment,
             "message": record.getMessage(),
         }
+        # [OBSERVABILIDAD - CORRELACIÓN] trace_id/span_id enlazan el log con la traza.
         trace_id, span_id = trace_id_actual()
         if trace_id:
             payload["trace_id"] = trace_id
@@ -61,6 +63,7 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False, default=str)
 
 
+# [OBSERVABILIDAD - LOGS] Envío asíncrono a Loki: si falla, no bloquea la API.
 class LokiHandler(logging.Handler):
     """Envía logs a `/loki/api/v1/push` agrupados por `level`."""
 
@@ -125,6 +128,7 @@ class LokiHandler(logging.Handler):
                     self._error_reportado = True
 
 
+# [OBSERVABILIDAD - LOGS] Configura stdout JSON + shipper a Loki.
 def configurar_logging(settings: Settings) -> None:
     nivel = getattr(logging, settings.log_level.upper(), logging.INFO)
     formatter = JsonFormatter(

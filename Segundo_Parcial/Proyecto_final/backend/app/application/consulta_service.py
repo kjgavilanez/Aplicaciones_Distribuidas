@@ -12,7 +12,9 @@ from app.domain.entities import Cuenta, Movimiento
 from app.domain.interfaces import ILecturaCuenta, ILecturaMovimiento
 
 
+# [SOLID - I] Solo recibe interfaces de lectura: no puede escribir saldos.
 class ConsultaService:
+    # [SOLID - D] Depende de abstracciones de lectura, no del repositorio concreto.
     def __init__(
         self,
         lectura_cuentas: ILecturaCuenta,

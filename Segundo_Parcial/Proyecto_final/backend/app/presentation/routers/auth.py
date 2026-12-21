@@ -18,6 +18,7 @@ router = APIRouter(prefix="/api/v1/auth", tags=["Autenticación"])
     summary="Perfil autenticado y cuenta bancaria asociada",
     responses={401: {"description": "Token ausente, expirado o inválido"}},
 )
+# [AUTENTICACIÓN] /me solo responde con un JWT válido.
 def mi_perfil(
     usuario: UsuarioAutenticado = Depends(get_current_user),
     consulta: ConsultaService = Depends(get_consulta_service),

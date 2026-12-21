@@ -1,8 +1,8 @@
 /* =========================================================================
    NovaPay · Lógica del panel (JS limpio, sin frameworks)
-   - Login/refresh/logout contra Keycloak (OIDC direct grant)
+   - Login / refresh / logout contra Keycloak (OIDC direct grant)
    - Consumo de la API mediante /api (proxy Nginx)
-   - Visualización de saldo, historial, comisiones y errores
+   - Interfaz bancaria limpia + Modo Demo para la defensa
    ========================================================================= */
 
 "use strict";
@@ -17,7 +17,11 @@ if (KC_OVERRIDE) {
 }
 
 const CONFIG = Object.freeze({
-  keycloakBase: (PARAMS.get("kc") || window.localStorage.getItem("novapay.kc") || "http://localhost:8080").replace(/\/+$/, ""),
+  keycloakBase: (
+    PARAMS.get("kc") ||
+    window.localStorage.getItem("novapay.kc") ||
+    "http://localhost:8080"
+  ).replace(/\/+$/, ""),
   realm: "fintech",
   clientId: "fintech-frontend",
   apiBase: "/api/v1",
@@ -27,7 +31,8 @@ const CONFIG = Object.freeze({
 const TOKEN_KEY = "novapay.tokens";
 const TOKEN_URL = `${CONFIG.keycloakBase}/realms/${CONFIG.realm}/protocol/openid-connect/token`;
 const LOGOUT_URL = `${CONFIG.keycloakBase}/realms/${CONFIG.realm}/protocol/openid-connect/logout`;
-const LOGOUT_REDIRECT = window.location.origin + "/";
+
+const LIMITE_DIARIO = 5000;
 
 // ---------------------------------------------------------------------------
 // Estado
@@ -37,6 +42,8 @@ const state = {
   perfil: null,
   movimientos: [],
   cargando: false,
+  demoAbierto: false,
+  rutas: [],
 };
 
 // ---------------------------------------------------------------------------
@@ -55,11 +62,19 @@ const el = {
   kcStatus: $("kc-status"),
   clock: $("clock"),
 
+  demoToggle: $("demo-toggle"),
+  demoAccounts: $("demo-accounts"),
+
   dashName: $("dash-name"),
   dashUsername: $("dash-username"),
   dashSaldo: $("dash-saldo"),
   dashCuenta: $("dash-cuenta"),
   dashMoneda: $("dash-moneda"),
+  monthLabel: $("month-label"),
+  statIngresos: $("stat-ingresos"),
+  statEgresos: $("stat-egresos"),
+  limitDisponible: $("limit-disponible"),
+  limitBar: $("limit-bar"),
 
   transferForm: $("transfer-form"),
   transferBtn: $("transfer-btn"),
@@ -76,9 +91,15 @@ const el = {
   movBody: $("movimientos-body"),
   movCount: $("mov-count"),
 
+  btnDemoToggle: $("btn-demo-toggle"),
+  demoPanel: $("demo-panel"),
+  demoBackdrop: $("demo-backdrop"),
+  demoClose: $("btn-demo-close"),
+
   consoleStatus: $("console-status"),
   consoleUrl: $("console-url"),
   consoleJson: $("console-json"),
+  consoleRoutes: $("console-routes"),
   toastContainer: $("toast-container"),
 };
 
@@ -86,7 +107,9 @@ const el = {
 // Utilidades
 // ---------------------------------------------------------------------------
 const money = (valor) =>
-  new Intl.NumberFormat("es-EC", { style: "currency", currency: "USD" }).format(Number(valor) || 0);
+  new Intl.NumberFormat("es-EC", { style: "currency", currency: "USD" }).format(
+    Number(valor) || 0
+  );
 
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
@@ -111,10 +134,18 @@ function escapeHtml(texto) {
     .replaceAll("'", "&#039;");
 }
 
+function capitalizar(texto) {
+  if (!texto) return "";
+  return texto.charAt(0).toUpperCase() + texto.slice(1);
+}
+
+// [AUTENTICACIÓN] Solo decodifica el JWT para leer el username; la validación real es del backend.
 function decodificarJwt(token) {
   try {
     const base64 = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-    const binario = atob(base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "="));
+    const binario = atob(
+      base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=")
+    );
     const json = decodeURIComponent(
       Array.from(binario)
         .map((caracter) => "%" + caracter.charCodeAt(0).toString(16).padStart(2, "0"))
@@ -136,6 +167,7 @@ function leerTokensGuardados() {
   }
 }
 
+// [AUTENTICACIÓN] Guarda los tokens en sessionStorage (se borran al cerrar la pestaña).
 function guardarTokens(data, username) {
   const payload = decodificarJwt(data.access_token);
   const tokens = {
@@ -148,32 +180,50 @@ function guardarTokens(data, username) {
   window.sessionStorage.setItem(TOKEN_KEY, JSON.stringify(tokens));
 }
 
-function limpiarSesion() {
-  state.tokens = null;
-  state.perfil = null;
-  state.movimientos = [];
-  window.sessionStorage.removeItem(TOKEN_KEY);
-  el.viewDashboard.classList.add("hidden");
-  el.viewLogin.classList.remove("hidden");
-  el.password.value = "";
-  el.loginError.classList.add("hidden");
-  setKcStatus("Keycloak: sin sesión", "muted");
-  el.movBody.innerHTML =
-    '<tr><td colspan="6" class="empty">Inicia sesión para ver tus movimientos.</td></tr>';
-  el.movCount.textContent = "0 movimientos";
-}
-
 function setKcStatus(texto, tipo) {
   el.kcStatus.className = `pill pill-${tipo}`;
   el.kcStatus.innerHTML = `<span class="dot"></span> ${escapeHtml(texto)}`;
 }
 
+function setSessionStatus(activa) {
+  if (activa) {
+    setKcStatus("Sesión activa", "success");
+  } else {
+    setKcStatus("Desconectado", "muted");
+  }
+}
+
+function limpiarSesion() {
+  state.tokens = null;
+  state.perfil = null;
+  state.movimientos = [];
+  state.rutas = [];
+  window.sessionStorage.removeItem(TOKEN_KEY);
+
+  el.viewDashboard.classList.add("hidden");
+  el.viewLogin.classList.remove("hidden");
+  el.password.value = "";
+  el.loginError.classList.add("hidden");
+
+  el.btnDemoToggle.classList.add("hidden");
+  el.btnDemoToggle.setAttribute("aria-pressed", "false");
+  cerrarDemo();
+
+  setSessionStatus(false);
+  el.movBody.innerHTML =
+    '<tr><td colspan="6" class="empty">Inicia sesión para ver tus movimientos.</td></tr>';
+  el.movCount.textContent = "0 movimientos";
+  el.statIngresos.textContent = money(0);
+  el.statEgresos.textContent = money(0);
+  el.limitDisponible.textContent = money(LIMITE_DIARIO);
+  el.limitBar.style.width = "0%";
+  el.transferError.classList.add("hidden");
+}
+
+// Los botones son solo texto: se actualiza su etiqueta y estado deshabilitado.
 function setBusy(boton, ocupado, etiqueta) {
   boton.disabled = ocupado;
-  const spinner = boton.querySelector(".spinner");
-  const label = boton.querySelector(".btn-label");
-  if (spinner) spinner.classList.toggle("hidden", !ocupado);
-  if (label && etiqueta) label.textContent = etiqueta;
+  if (etiqueta) boton.textContent = etiqueta;
 }
 
 function toast(titulo, mensaje, tipo = "info", duracion = 6000) {
@@ -194,8 +244,44 @@ function toast(titulo, mensaje, tipo = "info", duracion = 6000) {
 }
 
 // ---------------------------------------------------------------------------
+// Modo Demo (drawer)
+// ---------------------------------------------------------------------------
+function abrirDemo() {
+  if (!state.tokens) return;
+  state.demoAbierto = true;
+  el.demoPanel.classList.add("open");
+  el.demoBackdrop.classList.add("open");
+  el.demoPanel.setAttribute("aria-hidden", "false");
+  el.demoBackdrop.setAttribute("aria-hidden", "false");
+  el.btnDemoToggle.setAttribute("aria-pressed", "true");
+  el.demoClose.focus({ preventScroll: true });
+}
+
+function cerrarDemo() {
+  if (!state.demoAbierto) return;
+  state.demoAbierto = false;
+  el.demoPanel.classList.remove("open");
+  el.demoBackdrop.classList.remove("open");
+  el.demoPanel.setAttribute("aria-hidden", "true");
+  el.demoBackdrop.setAttribute("aria-hidden", "true");
+  el.btnDemoToggle.setAttribute("aria-pressed", "false");
+}
+
+function alternarDemo() {
+  if (state.demoAbierto) cerrarDemo();
+  else abrirDemo();
+}
+
+function alternarCuentasDemo() {
+  const abrir = el.demoAccounts.classList.contains("hidden");
+  el.demoAccounts.classList.toggle("hidden", !abrir);
+  el.demoToggle.setAttribute("aria-expanded", String(abrir));
+}
+
+// ---------------------------------------------------------------------------
 // Keycloak
 // ---------------------------------------------------------------------------
+// [AUTENTICACIÓN] Password grant contra Keycloak (Direct Access Grants, solo demo local).
 async function loginKeycloak(username, password) {
   const cuerpo = new URLSearchParams({
     grant_type: "password",
@@ -214,7 +300,7 @@ async function loginKeycloak(username, password) {
     });
   } catch {
     throw new Error(
-      `No se pudo conectar con Keycloak en ${CONFIG.keycloakBase}. Verifica que el contenedor esté arriba.`
+      "No pudimos conectar con el servicio de acceso. Inténtalo nuevamente en unos segundos."
     );
   }
 
@@ -222,16 +308,21 @@ async function loginKeycloak(username, password) {
   if (!respuesta.ok) {
     if (respuesta.status === 401) throw new Error("Usuario o contraseña incorrectos.");
     if (data.error === "unauthorized_client") {
-      throw new Error("El cliente no tiene habilitado Direct Access Grants.");
+      throw new Error("El acceso para esta aplicación no está habilitado.");
     }
-    throw new Error(data.error_description || data.error || `Error ${respuesta.status} al autenticar.`);
+    throw new Error(
+      data.error_description || data.error || `No se pudo iniciar sesión (${respuesta.status}).`
+    );
   }
 
   guardarTokens(data, username);
 }
 
+// [AUTENTICACIÓN] Renueva el access token con el refresh token, sin pedir contraseña.
 async function refrescarToken() {
-  if (!state.tokens?.refresh_token) throw new Error("La sesión expiró. Inicia sesión nuevamente.");
+  if (!state.tokens?.refresh_token) {
+    throw new Error("La sesión expiró. Inicia sesión nuevamente.");
+  }
 
   const respuesta = await fetch(TOKEN_URL, {
     method: "POST",
@@ -264,6 +355,7 @@ async function apiFetch(ruta, opciones = {}) {
 
   if (auth) {
     await asegurarToken();
+    // [AUTENTICACIÓN] Adjunta el Bearer en cada llamada a la API.
     headers.Authorization = `Bearer ${state.tokens.access_token}`;
   }
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -280,7 +372,10 @@ async function apiFetch(ruta, opciones = {}) {
     return {
       ok: false,
       status: 0,
-      data: { error: "RED", mensaje: "No se pudo contactar al backend. ¿Está arriba el contenedor?" },
+      data: {
+        error: "RED",
+        mensaje: "No se pudo contactar al servicio. Verifica que el sistema esté disponible.",
+      },
       url,
       headers: new Headers(),
     };
@@ -304,7 +399,13 @@ async function apiFetch(ruta, opciones = {}) {
     }
   }
 
-  return { ok: respuesta.ok, status: respuesta.status, data, url, headers: respuesta.headers };
+  return {
+    ok: respuesta.ok,
+    status: respuesta.status,
+    data,
+    url,
+    headers: respuesta.headers,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -317,16 +418,64 @@ function renderPerfil() {
   el.dashSaldo.textContent = money(cuenta.saldo);
   el.dashCuenta.textContent = cuenta.numero_cuenta;
   el.dashMoneda.textContent = cuenta.moneda;
-  setKcStatus("Keycloak: sesión activa", "success");
+  setSessionStatus(true);
+}
+
+function actualizarResumen() {
+  const ahora = new Date();
+  const mismoMes = (valor) => {
+    const f = new Date(valor);
+    return (
+      !Number.isNaN(f.getTime()) &&
+      f.getMonth() === ahora.getMonth() &&
+      f.getFullYear() === ahora.getFullYear()
+    );
+  };
+  const mismoDia = (valor) => {
+    const f = new Date(valor);
+    return (
+      !Number.isNaN(f.getTime()) &&
+      f.getDate() === ahora.getDate() &&
+      f.getMonth() === ahora.getMonth() &&
+      f.getFullYear() === ahora.getFullYear()
+    );
+  };
+
+  const delMes = state.movimientos.filter((mov) => mismoMes(mov.creado_en));
+  const ingresos = delMes
+    .filter((mov) => mov.tipo === "CREDITO")
+    .reduce((total, mov) => total + Number(mov.monto || 0), 0);
+  const egresos = delMes
+    .filter((mov) => mov.tipo === "DEBITO")
+    .reduce((total, mov) => total + Number(mov.monto || 0), 0);
+
+  const egresosHoy = state.movimientos
+    .filter((mov) => mov.tipo === "DEBITO" && mismoDia(mov.creado_en))
+    .reduce((total, mov) => total + Number(mov.monto || 0), 0);
+  const disponible = Math.max(0, LIMITE_DIARIO - egresosHoy);
+
+  el.statIngresos.textContent = money(ingresos);
+  el.statEgresos.textContent = money(egresos);
+  el.limitDisponible.textContent = money(disponible);
+  el.limitBar.style.width = `${Math.min(100, (egresosHoy / LIMITE_DIARIO) * 100)}%`;
+
+  const etiquetaMes = new Intl.DateTimeFormat("es-EC", {
+    month: "long",
+    year: "numeric",
+  }).format(ahora);
+  el.monthLabel.textContent = capitalizar(etiquetaMes);
 }
 
 function renderMovimientos() {
   const movimientos = state.movimientos;
-  el.movCount.textContent = `${movimientos.length} movimiento${movimientos.length === 1 ? "" : "s"}`;
+  el.movCount.textContent = `${movimientos.length} movimiento${
+    movimientos.length === 1 ? "" : "s"
+  }`;
 
   if (!movimientos.length) {
     el.movBody.innerHTML =
       '<tr><td colspan="6" class="empty">Todavía no hay movimientos registrados.</td></tr>';
+    actualizarResumen();
     return;
   }
 
@@ -337,31 +486,81 @@ function renderMovimientos() {
       return `
         <tr>
           <td>${escapeHtml(fecha(mov.creado_en))}</td>
-          <td><span class="badge ${esCredito ? "badge-credit" : "badge-debit"}">${escapeHtml(mov.tipo)}</span></td>
+          <td><span class="badge ${esCredito ? "badge-credit" : "badge-debit"}">${escapeHtml(
+            mov.tipo
+          )}</span></td>
           <td>${escapeHtml(mov.descripcion)}</td>
-          <td><span class="ref" title="${escapeHtml(mov.referencia)}">${escapeHtml(String(mov.referencia).slice(0, 13))}…</span></td>
-          <td class="right ${esCredito ? "amount-credit" : "amount-debit"}">${signo} ${money(mov.monto)}</td>
+          <td><span class="ref" title="${escapeHtml(mov.referencia)}">${escapeHtml(
+            String(mov.referencia).slice(0, 13)
+          )}…</span></td>
+          <td class="right ${esCredito ? "amount-credit" : "amount-debit"}">${signo} ${money(
+            mov.monto
+          )}</td>
           <td class="right">${money(mov.saldo_resultante)}</td>
         </tr>`;
+    })
+    .join("");
+
+  actualizarResumen();
+}
+
+function renderRutas() {
+  if (!state.rutas.length) {
+    el.consoleRoutes.innerHTML =
+      '<li class="route-empty">Sin rutas ejecutadas.</li>';
+    return;
+  }
+
+  el.consoleRoutes.innerHTML = state.rutas
+    .map((ruta) => {
+      const clase =
+        ruta.status === 0 || ruta.status >= 500
+          ? "error"
+          : ruta.status >= 400
+            ? "warn"
+            : "ok";
+      const etiqueta = ruta.status === 0 ? "RED" : String(ruta.status);
+      return `
+        <li>
+          <span class="route-method">${escapeHtml(ruta.method)}</span>
+          <code title="${escapeHtml(ruta.path)}">${escapeHtml(ruta.path)}</code>
+          <span class="route-status ${clase}">${escapeHtml(etiqueta)}</span>
+        </li>`;
     })
     .join("");
 }
 
 function mostrarConsola(resultado, method, cuerpoEnviado) {
   const status = resultado.status;
-  el.consoleStatus.className = `status-chip ${
-    status === 0 ? "status-error" : status >= 500 ? "status-error" : status >= 400 ? "status-warn" : "status-ok"
-  }`;
-  el.consoleStatus.textContent = status === 0 ? "sin conexión" : `${status} ${status >= 200 && status < 300 ? "OK" : ""}`.trim();
-  el.consoleUrl.textContent = `${method} ${resultado.url.replace(window.location.origin, "")}`;
+  const path = resultado.url.replace(window.location.origin, "");
 
-  const traceId = resultado.headers?.get?.("x-trace-id") || resultado.data?.trace_id || null;
+  el.consoleStatus.className = `status-chip ${
+    status === 0
+      ? "status-error"
+      : status >= 500
+        ? "status-error"
+        : status >= 400
+          ? "status-warn"
+          : "status-ok"
+  }`;
+  el.consoleStatus.textContent =
+    status === 0
+      ? "sin conexión"
+      : `${status} ${status >= 200 && status < 300 ? "OK" : ""}`.trim();
+  el.consoleUrl.textContent = `${method} ${path}`;
+
+  const traceId =
+    resultado.headers?.get?.("x-trace-id") || resultado.data?.trace_id || null;
   const payload = {
-    request: { method, path: resultado.url.replace(window.location.origin, ""), body: cuerpoEnviado ?? null },
+    request: { method, path, body: cuerpoEnviado ?? null },
     response: { status, body: resultado.data },
   };
   if (traceId) payload.trace_id = traceId;
   el.consoleJson.textContent = JSON.stringify(payload, null, 2);
+
+  state.rutas.unshift({ method, path, status });
+  state.rutas = state.rutas.slice(0, 6);
+  renderRutas();
 }
 
 // ---------------------------------------------------------------------------
@@ -370,7 +569,8 @@ function mostrarConsola(resultado, method, cuerpoEnviado) {
 async function cargarDashboard(silencioso = false) {
   const perfil = await apiFetch("/auth/me");
   if (!perfil.ok) {
-    const mensaje = perfil.data?.mensaje || perfil.data?.detail || "No se pudo cargar el perfil.";
+    const mensaje =
+      perfil.data?.mensaje || perfil.data?.detail || "No se pudo cargar tu información.";
     throw new Error(mensaje);
   }
   state.perfil = perfil.data;
@@ -382,12 +582,15 @@ async function cargarDashboard(silencioso = false) {
     renderMovimientos();
   }
 
-  if (!silencioso) toast("Datos actualizados", "Saldo e historial sincronizados.", "success", 3000);
+  if (!silencioso) {
+    toast("Datos actualizados", "Tu saldo e historial están al día.", "success", 3000);
+  }
 }
 
 async function iniciarSesionUI() {
   el.viewLogin.classList.add("hidden");
   el.viewDashboard.classList.remove("hidden");
+  el.btnDemoToggle.classList.remove("hidden");
   try {
     await cargarDashboard(true);
   } catch (error) {
@@ -412,15 +615,14 @@ async function manejarLogin(evento) {
     return;
   }
 
-  setBusy(el.loginBtn, true, "Autenticando…");
+  setBusy(el.loginBtn, true, "Ingresando…");
   try {
     await loginKeycloak(username, password);
     await iniciarSesionUI();
-    toast("Bienvenido", `Sesión iniciada como ${username}.`, "success", 3500);
+    toast("Bienvenido a NovaPay", `Has iniciado sesión como @${username}.`, "success", 3500);
   } catch (error) {
     el.loginError.textContent = error.message;
     el.loginError.classList.remove("hidden");
-    setKcStatus("Keycloak: error de autenticación", "danger");
   } finally {
     setBusy(el.loginBtn, false, "Entrar a mi cuenta");
   }
@@ -448,7 +650,9 @@ async function manejarTransferencia(evento) {
 
   const esFallo = el.simularFallo.checked;
   const saldoAntes = Number(state.perfil?.cuenta?.saldo || 0);
-  const ruta = `/transferencias?tipo_transferencia=${encodeURIComponent(el.tipo.value)}&formato_comprobante=digital`;
+  const ruta = `/transferencias?tipo_transferencia=${encodeURIComponent(
+    el.tipo.value
+  )}&formato_comprobante=digital`;
   const body = {
     cuenta_destino: el.cuentaDestino.value.trim().toUpperCase(),
     monto: monto.toFixed(2),
@@ -465,7 +669,7 @@ async function manejarTransferencia(evento) {
       const comprobante = resultado.data;
       toast(
         "Transferencia exitosa",
-        `Folio ${comprobante.folio} · comisión ${money(comprobante.comision)} · saldo ${money(comprobante.saldo_origen_resultante)}`,
+        `Enviaste ${money(comprobante.monto)} · folio ${comprobante.folio}`,
         "success",
         7000
       );
@@ -475,11 +679,17 @@ async function manejarTransferencia(evento) {
       actualizarPreview();
       el.transferError.classList.add("hidden");
     } else {
-      const mensaje = resultado.data?.mensaje || resultado.data?.detail || "La transferencia falló.";
+      const mensaje =
+        resultado.data?.mensaje || resultado.data?.detail || "La transferencia no se pudo completar.";
       el.transferError.textContent = `[${resultado.status}] ${mensaje}`;
       el.transferError.classList.remove("hidden");
       if (resultado.status === 500 && esFallo) {
-        toast("Fallo simulado (ACID)", "El backend revirtió la transacción. Verificando saldo…", "warning", 5000);
+        toast(
+          "Fallo simulado",
+          "La operación se revirtió. Verificando que el saldo siga intacto…",
+          "warning",
+          5000
+        );
       } else {
         toast("Transferencia rechazada", mensaje, "error");
       }
@@ -492,9 +702,9 @@ async function manejarTransferencia(evento) {
       const saldoDespues = Number(state.perfil?.cuenta?.saldo || 0);
       const intacto = Math.abs(saldoDespues - saldoAntes) < 0.001;
       toast(
-        intacto ? "ROLLBACK confirmado ✅" : "Saldo modificado ⚠️",
+        intacto ? "ROLLBACK confirmado" : "Saldo modificado",
         intacto
-          ? `El dinero regresó intacto: ${money(saldoAntes)} → ${money(saldoDespues)}. PostgreSQL revirtió todo el bloque.`
+          ? `El dinero regresó intacto: ${money(saldoAntes)} → ${money(saldoDespues)}.`
           : `Saldo antes ${money(saldoAntes)} y después ${money(saldoDespues)}. Revisa la transacción.`,
         intacto ? "success" : "error",
         9000
@@ -515,7 +725,7 @@ async function probarSinToken() {
   if (resultado.status === 401) {
     toast(
       "401 Unauthorized",
-      "La API rechazó la petición sin Bearer token. Revisa el trace_id en Loki/Tempo.",
+      "La petición sin token fue rechazada. Revisa el trace_id en la consola.",
       "warning",
       6500
     );
@@ -524,6 +734,7 @@ async function probarSinToken() {
   }
 }
 
+// [AUTENTICACIÓN] Logout: limpia tokens locales y revoca la sesión en Keycloak.
 async function cerrarSesion() {
   const refreshToken = state.tokens?.refresh_token;
   limpiarSesion();
@@ -532,17 +743,30 @@ async function cerrarSesion() {
       await fetch(LOGOUT_URL, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ client_id: CONFIG.clientId, refresh_token: refreshToken }),
+        body: new URLSearchParams({
+          client_id: CONFIG.clientId,
+          refresh_token: refreshToken,
+        }),
       });
     } catch {
       /* logout local es suficiente para la demo */
     }
   }
-  toast("Sesión cerrada", "El token local fue eliminado y Keycloak invalidó la sesión.", "info", 4000);
+  toast("Sesión cerrada", "Tu sesión se cerró correctamente.", "info", 4000);
 }
 
 function actualizarReloj() {
   el.clock.textContent = new Date().toLocaleTimeString("es-EC", { hour12: false });
+}
+
+function limpiarConsola() {
+  state.rutas = [];
+  el.consoleStatus.className = "status-chip status-idle";
+  el.consoleStatus.textContent = "sin peticiones";
+  el.consoleUrl.textContent = "—";
+  el.consoleJson.textContent =
+    '{\n  "tip": "Activa Modo Demo y ejecuta una petición para inspeccionar la respuesta."\n}';
+  renderRutas();
 }
 
 // ---------------------------------------------------------------------------
@@ -554,7 +778,13 @@ el.togglePassword.addEventListener("click", () => {
   const esPassword = el.password.type === "password";
   el.password.type = esPassword ? "text" : "password";
   el.togglePassword.textContent = esPassword ? "Ocultar" : "Ver";
+  el.togglePassword.setAttribute(
+    "aria-label",
+    esPassword ? "Ocultar contraseña" : "Mostrar contraseña"
+  );
 });
+
+el.demoToggle.addEventListener("click", alternarCuentasDemo);
 
 document.querySelectorAll(".credential").forEach((boton) => {
   boton.addEventListener("click", () => {
@@ -572,20 +802,23 @@ el.monto.addEventListener("input", actualizarPreview);
 $("btn-refresh").addEventListener("click", async () => {
   try {
     await cargarDashboard(true);
-    toast("Datos actualizados", "Saldo e historial consultados de nuevo.", "success", 3000);
+    toast("Datos actualizados", "Tu saldo e historial están al día.", "success", 3000);
   } catch (error) {
     toast("No se pudo actualizar", error.message, "error");
   }
 });
 
-$("btn-no-token").addEventListener("click", probarSinToken);
 $("btn-logout").addEventListener("click", cerrarSesion);
-$("btn-clear-console").addEventListener("click", () => {
-  el.consoleStatus.className = "status-chip status-idle";
-  el.consoleStatus.textContent = "sin peticiones";
-  el.consoleUrl.textContent = "—";
-  el.consoleJson.textContent = '{\n  "tip": "Ejecuta una transferencia o el botón 401 para ver la respuesta."\n}';
+
+el.btnDemoToggle.addEventListener("click", alternarDemo);
+el.demoClose.addEventListener("click", cerrarDemo);
+el.demoBackdrop.addEventListener("click", cerrarDemo);
+document.addEventListener("keydown", (evento) => {
+  if (evento.key === "Escape" && state.demoAbierto) cerrarDemo();
 });
+
+$("btn-no-token").addEventListener("click", probarSinToken);
+$("btn-clear-console").addEventListener("click", limpiarConsola);
 
 // ---------------------------------------------------------------------------
 // Arranque
@@ -593,6 +826,8 @@ $("btn-clear-console").addEventListener("click", () => {
 actualizarReloj();
 window.setInterval(actualizarReloj, 1000);
 actualizarPreview();
+actualizarResumen();
+renderRutas();
 
 if (state.tokens) {
   iniciarSesionUI().catch(() => {

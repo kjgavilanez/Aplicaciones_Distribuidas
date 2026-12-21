@@ -38,11 +38,13 @@ bearer_scheme = HTTPBearer(
 )
 
 
+# [SOLID - D] Factoría del validador concreto; el resto solo ve IValidadorToken.
 @lru_cache
 def get_token_validator() -> KeycloakTokenValidator:
     return KeycloakTokenValidator(get_settings())
 
 
+# [AUTENTICACIÓN] Exige Bearer y delega la validación en IValidadorToken.
 def get_current_user(
     credenciales: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     validador: KeycloakTokenValidator = Depends(get_token_validator),
@@ -52,6 +54,7 @@ def get_current_user(
     return validador.validar(credenciales.credentials)
 
 
+# [SOLID - D] Factory: los servicios reciben la interfaz, no esta clase concreta.
 def get_cuenta_query_repository():
     return SqlAlchemyCuentaQueryRepository(get_session_factory())
 
@@ -60,6 +63,7 @@ def get_movimiento_command_repository():
     return SqlAlchemyMovimientoCommandRepository(get_session_factory())
 
 
+# [SOLID - O] Selecciona la estrategia concreta sin modificar el servicio.
 def get_estrategia_inyectada(
     tipo_transferencia: TipoTransferencia = Query(
         default=TipoTransferencia.INTERNA,
@@ -75,6 +79,8 @@ def get_comprobante_inyectado(
         description="digital (cliente) o contable (asientos de partida doble).",
     ),
 ) -> ComprobanteTransaccion:
+    # [SOLID - L] Aquí se aplica Liskov: el servicio recibe la clase base y
+    # cualquiera de las dos subclases funciona igual; no hay `if` en el servicio.
     return ComprobanteContable() if formato_comprobante is FormatoComprobante.CONTABLE else ComprobanteDigital()
 
 
@@ -82,6 +88,7 @@ def get_validador_transferencia() -> ValidadorTransferencia:
     return ValidadorTransferencia()
 
 
+# [SOLID - D] Composition root: inyecta las 5 abstracciones que pide el servicio.
 def get_transferencia_service(
     lectura: ILecturaCuenta = Depends(get_cuenta_query_repository),
     escritura: IEscrituraMovimiento = Depends(get_movimiento_command_repository),

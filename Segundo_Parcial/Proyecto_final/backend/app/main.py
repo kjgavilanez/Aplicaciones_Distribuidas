@@ -22,6 +22,7 @@ from app.presentation.middleware import RegistroPeticionesMiddleware
 from app.presentation.routers import auth, cuentas, salud, transferencias
 
 settings = get_settings()
+# [OBSERVABILIDAD - LOGS] Logs JSON desde el arranque (stdout + Loki).
 configurar_logging(settings)
 logger = logging.getLogger("fintech.main")
 
@@ -88,7 +89,7 @@ def raiz() -> dict[str, str]:
     }
 
 
-# Pilar de Observabilidad 2/3: MÉTRICAS (Prometheus scrapea /metrics).
+# [OBSERVABILIDAD - MÉTRICAS] Expone /metrics; Prometheus lo scrapea (pilar 2/3).
 Instrumentator(
     should_group_status_codes=True,
     should_ignore_untemplated=True,
@@ -96,5 +97,5 @@ Instrumentator(
     inprogress_name="http_requests_inprogress",
 ).instrument(app).expose(app, endpoint="/metrics", include_in_schema=False)
 
-# Trazas y spans de SQLAlchemy -> Collector -> Tempo.
+# [TELEMETRÍA] Trazas y spans SQL -> Collector -> Tempo (pilar 3/3).
 configurar_telemetria(app, settings, engine)

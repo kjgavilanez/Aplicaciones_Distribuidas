@@ -47,6 +47,7 @@ def _a_movimiento(modelo: MovimientoModel) -> Movimiento:
     )
 
 
+# [SOLID - L/I] Implementa las interfaces de lectura; es sustituible por otra.
 class SqlAlchemyCuentaQueryRepository:
     """Implementa ILecturaCuenta + ILecturaMovimiento con sesiones de corta vida."""
 
@@ -83,6 +84,7 @@ class SqlAlchemyCuentaQueryRepository:
             return [_a_movimiento(m) for m in sesion.scalars(stmt).all()]
 
 
+# [SOLID - S] Única responsabilidad: escritura y control de la transacción.
 class SqlAlchemyMovimientoCommandRepository:
     """Implementa IEscrituraMovimiento: transacción, bloqueo y escrituras."""
 
@@ -90,6 +92,7 @@ class SqlAlchemyMovimientoCommandRepository:
         self._session_factory = session_factory
         self._sesion_activa = None
 
+    # [ACID - A] Frontera transaccional: un único COMMIT/ROLLBACK para todo.
     @contextmanager
     def transaccion(self) -> Iterator[None]:
         """Bloque ACID explícito: `with db.begin():` sobre PostgreSQL.
@@ -104,6 +107,7 @@ class SqlAlchemyMovimientoCommandRepository:
         self._sesion_activa = sesion
         db = sesion  # alias explícito para evidenciar el bloque `with db.begin()`
         try:
+            # [ACID - A] BEGIN al entrar; COMMIT al salir; ROLLBACK si hay excepción.
             with db.begin():
                 yield
         finally:
@@ -116,6 +120,7 @@ class SqlAlchemyMovimientoCommandRepository:
             raise RuntimeError("La operación de escritura requiere una transacción activa.")
         return self._sesion_activa
 
+    # [ACID - I] Bloqueo pesimista de las filas que participan en la operación.
     def bloquear_cuentas(self, cuenta_ids: Sequence[int]) -> Mapping[int, Cuenta]:
         """SELECT ... FOR UPDATE con orden determinista por id.
 
@@ -123,6 +128,7 @@ class SqlAlchemyMovimientoCommandRepository:
         transferencias simultáneas van en sentidos opuestos (A->B y B->A).
         """
         ids_ordenados = sorted(set(cuenta_ids))
+        # [ACID - I] ORDER BY fija un orden global de locks; FOR UPDATE bloquea hasta COMMIT.
         stmt = (
             select(CuentaModel)
             .where(CuentaModel.id.in_(ids_ordenados))
@@ -134,6 +140,7 @@ class SqlAlchemyMovimientoCommandRepository:
             raise CuentaNoEncontradaError("Una de las cuentas participantes ya no existe.")
         return {fila.id: _a_cuenta(fila) for fila in filas}
 
+    # [ACID - C] El flush aplica el UPDATE; el CHECK saldo >= 0 puede rechazarlo.
     def actualizar_saldo(self, cuenta_id: int, nuevo_saldo: Decimal) -> None:
         modelo = self._sesion.get(CuentaModel, cuenta_id)
         if modelo is None:
@@ -148,6 +155,7 @@ class SqlAlchemyMovimientoCommandRepository:
                 "PostgreSQL rechazó la operación: el saldo resultante sería negativo."
             ) from exc
 
+    # [ACID - A] El movimiento se inserta en la misma transacción que el saldo.
     def registrar_movimiento(self, movimiento: MovimientoNuevo) -> Movimiento:
         modelo = MovimientoModel(
             cuenta_id=movimiento.cuenta_id,

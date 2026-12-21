@@ -34,6 +34,7 @@ class TipoMovimiento(str, Enum):
     DEBITO = "DEBITO"
 
 
+# [SOLID - S] Entidad pura: datos y reglas; sin ORM, SQL ni HTTP.
 @dataclass(frozen=True, slots=True)
 class Cuenta:
     id: int
@@ -69,6 +70,7 @@ class MovimientoNuevo:
     referencia: str
 
 
+# [AUTENTICACIÓN] Usuario ya validado; el dominio no conoce Keycloak.
 @dataclass(frozen=True, slots=True)
 class UsuarioAutenticado:
     username: str

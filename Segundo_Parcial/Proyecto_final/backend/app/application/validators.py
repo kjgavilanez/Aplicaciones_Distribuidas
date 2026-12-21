@@ -19,7 +19,9 @@ from app.domain.exceptions import (
 )
 
 
+# [SOLID - S] Única responsabilidad: concentrar las reglas de negocio de validez.
 class ValidadorTransferencia:
+    # [ACID - C] Consistencia de negocio antes de abrir la transacción.
     def validar_solicitud(self, origen: Cuenta, destino: Cuenta, monto: Decimal) -> None:
         if monto <= 0:
             raise MontoInvalidoError("El monto debe ser estrictamente mayor a cero.")
@@ -32,6 +34,7 @@ class ValidadorTransferencia:
                 f"Origen en {origen.moneda} y destino en {destino.moneda}."
             )
 
+    # [ACID - C] Consistencia bajo lock: se compara contra el saldo real bloqueado.
     def validar_saldo(self, origen: Cuenta, total_debitado: Decimal) -> None:
         saldo = cuantizar(origen.saldo)
         total = cuantizar(total_debitado)

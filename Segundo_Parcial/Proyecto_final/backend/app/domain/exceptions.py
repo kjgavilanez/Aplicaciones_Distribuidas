@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 
+# [SOLID - S] Error de negocio puro: no conoce FastAPI, SQLAlchemy ni Keycloak.
 class ErrorDominio(Exception):
     """Raíz de todos los errores de negocio controlados."""
 
@@ -62,6 +63,7 @@ class MonedaIncompatibleError(ErrorDominio):
     mensaje_por_defecto = "Las cuentas origen y destino no manejan la misma moneda."
 
 
+# [ACID - A] Se lanza dentro de la transacción para forzar el ROLLBACK.
 class FalloTransaccionError(ErrorDominio):
     """Fallo inducido para demostrar el ROLLBACK de PostgreSQL (ACID)."""
 
@@ -73,6 +75,7 @@ class FalloTransaccionError(ErrorDominio):
     )
 
 
+# [AUTENTICACIÓN] El handler global lo traduce a HTTP 401.
 class TokenInvalidoError(ErrorDominio):
     codigo = "TOKEN_INVALIDO"
     status_code = 401

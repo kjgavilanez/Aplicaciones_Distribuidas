@@ -19,6 +19,7 @@ logger = logging.getLogger("fintech.http")
 RUTAS_IGNORADAS = ("/metrics", "/health", "/health/live", "/favicon.ico")
 
 
+# [OBSERVABILIDAD - LOGS] Un log JSON por request con duración y status.
 class RegistroPeticionesMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         inicio = time.perf_counter()
@@ -27,9 +28,11 @@ class RegistroPeticionesMiddleware(BaseHTTPMiddleware):
 
         trace_id, _ = trace_id_actual()
         if trace_id:
+            # [OBSERVABILIDAD - CORRELACIÓN] El cliente recibe el trace_id en X-Trace-Id.
             response.headers["X-Trace-Id"] = trace_id
 
         if request.url.path not in RUTAS_IGNORADAS:
+            # [OBSERVABILIDAD - LOGS] Evento HTTP enriquecido para Loki.
             logger.info(
                 "%s %s -> %s",
                 request.method,

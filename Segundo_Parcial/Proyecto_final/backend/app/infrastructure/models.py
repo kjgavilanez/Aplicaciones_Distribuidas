@@ -2,7 +2,7 @@
 
 # Reglas ACID reflejadas aquí:
 #   - Consistencia: CHECK (saldo >= 0) y CHECK (monto > 0).
-#   - Durabilidad: viven en el volumen nombrado `postgres_data`.
+#   - Durabilidad: viven en el volumen nombrado `novapay_postgres_data`.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.infrastructure.database import Base
 
 
+# [ACID - C] CHECK (saldo >= 0): PostgreSQL impide saldos negativos.
 class CuentaModel(Base):
     __tablename__ = "cuentas"
     __table_args__ = (
@@ -46,6 +47,7 @@ class CuentaModel(Base):
     )
 
 
+# [ACID - C] CHECK (monto > 0): no existen movimientos en cero o negativos.
 class MovimientoModel(Base):
     __tablename__ = "movimientos"
     __table_args__ = (

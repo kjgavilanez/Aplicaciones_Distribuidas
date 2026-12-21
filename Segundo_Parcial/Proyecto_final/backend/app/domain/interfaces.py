@@ -22,6 +22,7 @@ from typing import Protocol, runtime_checkable
 from app.domain.entities import Cuenta, Movimiento, MovimientoNuevo, UsuarioAutenticado
 
 
+# [SOLID - I] Solo lectura de cuentas: quien la use no puede escribir.
 @runtime_checkable
 class ILecturaCuenta(Protocol):
     def obtener_por_usuario(self, username: str) -> Cuenta:
@@ -34,12 +35,15 @@ class ILecturaCuenta(Protocol):
         ...
 
 
+# [SOLID - I] Solo lectura de movimientos, separada de la escritura.
 @runtime_checkable
 class ILecturaMovimiento(Protocol):
     def listar_por_usuario(self, username: str, limite: int = 20) -> Sequence[Movimiento]:
         """Historial descendente (más reciente primero)."""
 
 
+# [SOLID - I] Solo escritura/bloqueo: interfaz segregada de las lecturas.
+# [ACID - A/I] `transaccion()` y `bloquear_cuentas()` son el contrato ACID.
 @runtime_checkable
 class IEscrituraMovimiento(Protocol):
     def transaccion(self) -> AbstractContextManager[None]:
@@ -55,6 +59,8 @@ class IEscrituraMovimiento(Protocol):
         ...
 
 
+# [SOLID - D] Abstracción de identidad: Keycloak es un detalle reemplazable.
+# [AUTENTICACIÓN] El backend valida el JWT a través de esta interfaz.
 @runtime_checkable
 class IValidadorToken(Protocol):
     def validar(self, token: str) -> UsuarioAutenticado:
